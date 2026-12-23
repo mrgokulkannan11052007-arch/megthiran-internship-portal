@@ -1,0 +1,251 @@
+// Prisma schema for Megthiran Internship Management Portal (26T-M2-FSWD-P01)
+// Uses Neon PostgreSQL with pooled runtime URL and direct migration URL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum Role {
+  INTERN
+  MENTOR
+  ADMIN
+}
+
+enum InternStatus {
+  APPLIED
+  ACTIVE
+  COMPLETED
+  WITHDRAWN
+}
+
+enum ApplicationStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum TaskStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  REVISION_REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String?
+  name         String
+  role         Role     @default(INTERN)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Role-specific 1:1 profiles
+  internProfile Intern?
+  mentorProfile Mentor?
+
+  // Actions performed by this user
+  reviewedApplications Application[] @relation("ApplicationReviewer")
+  createdTasks         Task[]        @relation("TaskCreator")
+  markedAttendance     Attendance[]  @relation("AttendanceMarker")
+  activityLogs         ActivityLog[] @relation("ActivityActor")
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model Intern {
+  id        String       @id @default(cuid())
+  userId    String       @unique
+  mentorId  String?
+  domain    String?
+  phone     String?
+  college   String?
+  batch     String?
+  status    InternStatus @default(APPLIED)
+  startDate DateTime?
+  endDate   DateTime?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  // Relations
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mentor       Mentor?       @relation(fields: [mentorId], references: [id], onDelete: SetNull)
+  applications Application[]
+  submissions  Submission[]
+  attendance   Attendance[]
+
+  @@index([mentorId])
+  @@index([domain])
+  @@index([status])
+}
+
+model Mentor {
+  id             String   @id @default(cuid())
+  userId         String   @unique
+  title          String?
+  expertise      String[] @default([])
+  bio            String?
+  maxInterns     Int      @default(10)
+  isAvailable    Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  user                User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assignedInterns     Intern[]
+  assignedTasks       Task[]       @relation("TaskMentor")
+  reviewedSubmissions Submission[] @relation("SubmissionReviewer")
+
+  @@index([isAvailable])
+}
+
+model Application {
+  id           String            @id @default(cuid())
+  internId     String
+  domain       String
+  portfolioUrl String?
+  resumeUrl    String?
+  motivation   String?
+  status       ApplicationStatus @default(PENDING)
+  reviewNotes  String?
+  reviewedById String?
+  submittedAt  DateTime          @default(now())
+  reviewedAt   DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  // Relations
+  intern     Intern @relation(fields: [internId], references: [id], onDelete: Cascade)
+  reviewedBy User?  @relation("ApplicationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([internId])
+  @@index([domain])
+  @@index([status])
+  @@index([reviewedById])
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  title       String
+  description String
+  domain      String
+  weekNumber  Int
+  dueDate     DateTime?
+  maxScore    Int        @default(100)
+  status      TaskStatus @default(PUBLISHED)
+  createdById String?
+  mentorId    String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relations
+  createdBy   User?        @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  mentor      Mentor?      @relation("TaskMentor", fields: [mentorId], references: [id], onDelete: SetNull)
+  submissions Submission[]
+
+  @@index([domain])
+  @@index([weekNumber])
+  @@index([status])
+  @@index([createdById])
+  @@index([mentorId])
+}
+
+model Submission {
+  id           String           @id @default(cuid())
+  taskId       String
+  internId     String
+  githubUrl    String
+  liveUrl      String?
+  notes        String?
+  status       SubmissionStatus @default(SUBMITTED)
+  score        Int?
+  feedback     String?
+  reviewedById String?
+  submittedAt  DateTime         @default(now())
+  reviewedAt   DateTime?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  // Relations
+  task       Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  intern     Intern  @relation(fields: [internId], references: [id], onDelete: Cascade)
+  reviewedBy Mentor? @relation("SubmissionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  // One submission record per intern per task (updated in place on resubmission)
+  @@unique([taskId, internId])
+  @@index([internId])
+  @@index([status])
+  @@index([reviewedById])
+}
+
+model Attendance {
+  id         String           @id @default(cuid())
+  internId   String
+  date       DateTime         @db.Date
+  status     AttendanceStatus @default(PRESENT)
+  notes      String?
+  markedById String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // Relations
+  intern   Intern @relation(fields: [internId], references: [id], onDelete: Cascade)
+  markedBy User?  @relation("AttendanceMarker", fields: [markedById], references: [id], onDelete: SetNull)
+
+  // One attendance entry per intern per calendar date
+  @@unique([internId, date])
+  @@index([date])
+  @@index([status])
+  @@index([markedById])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  details    String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  // Relations
+  actor User? @relation("ActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([createdAt])
+}
